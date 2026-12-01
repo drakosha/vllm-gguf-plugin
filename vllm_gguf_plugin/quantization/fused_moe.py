@@ -149,7 +149,16 @@ def _fused_moe_gguf_fake(
     activation: str,
     swiglu_limit: float | None = None,
 ) -> torch.Tensor:
-    del w1, w2, topk_weights, topk_ids, weight_type, weight_type2, activation, swiglu_limit
+    del (
+        w1,
+        w2,
+        topk_weights,
+        topk_ids,
+        weight_type,
+        weight_type2,
+        activation,
+        swiglu_limit,
+    )
     return torch.empty_like(x)
 
 

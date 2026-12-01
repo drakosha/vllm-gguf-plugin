@@ -12,7 +12,6 @@ from ..gguf_files import GGUFModelFiles
 from ..weight_utils import get_gguf_tensor_names, split_stacked_experts
 from .base import BaseGGUFWeightsAdapter, GGUFWeight
 
-
 _LAYER_NAMES = {
     "attn_norm": "input_layernorm",
     "post_attention_norm": "post_self_attn_layernorm",
