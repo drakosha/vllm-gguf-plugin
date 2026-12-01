@@ -57,6 +57,14 @@ def _fused_moe_gguf(
 
     from vllm.model_executor.layers.fused_moe.fused_moe import moe_align_block_size
 
+    # The router marks padding rows with expert id -1 (VLLM_MOE_SKIP_PADDING),
+    # and CUDA graph capture pads every row. The GGUF kernels index experts by
+    # id, so route empty slots to expert 0 with zero weight. Out of place: the
+    # caller's routing tensors are replayed by the captured graph.
+    empty_slots = topk_ids < 0
+    topk_ids = topk_ids.clamp(min=0)
+    topk_weights = topk_weights.masked_fill(empty_slots, 0)
+
     out_hidden_states = torch.empty_like(x)
     if (
         weight_type2 in MMQ_QUANT_TYPES
