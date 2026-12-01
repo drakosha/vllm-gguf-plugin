@@ -11,8 +11,6 @@ import gguf
 import torch
 from vllm.logger import init_logger
 from vllm.model_executor.models.utils import WeightsMapper
-from vllm.transformers_utils.configs.qwen3_5 import Qwen3_5Config
-from vllm.transformers_utils.configs.qwen3_5_moe import Qwen3_5MoeConfig
 
 from ..gguf_files import GGUFModelFiles
 from ..gguf_utils import maybe_patch_hf_config_from_gguf
@@ -215,6 +213,9 @@ class Qwen35GGUFAdapter(BaseGGUFWeightsAdapter):
             )
 
         if files.mm_proj is not None and not has_vision:
+            from vllm.transformers_utils.configs.qwen3_5 import Qwen3_5Config
+            from vllm.transformers_utils.configs.qwen3_5_moe import Qwen3_5MoeConfig
+
             config_cls = (
                 Qwen3_5MoeConfig
                 if model_type in QWEN35_MOE_MODEL_TYPES

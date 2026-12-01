@@ -9,6 +9,7 @@ from vllm.distributed import (
     get_tensor_model_parallel_world_size,
 )
 from vllm.model_executor.layers.fused_moe import RoutedExperts
+from vllm.model_executor.layers.linear import ReplicatedLinear
 from vllm.model_executor.layers.vocab_parallel_embedding import VocabParallelEmbedding
 from vllm.model_executor.parameter import BasevLLMParameter
 
@@ -23,6 +24,9 @@ def _resolve_gguf_weight_loader(
     layer: torch.nn.Module,
     fallback_weight_loader=None,
 ):
+    if type(layer) is ReplicatedLinear and not hasattr(layer, "weight_loader_v2"):
+        # The legacy replicated loader expects an already allocated dense parameter.
+        return _store_gguf_loaded_weight
     return (
         layer.weight_loader_v2
         if hasattr(layer, "weight_loader_v2")
