@@ -1,11 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
+import json
 from types import SimpleNamespace
 
 import gguf
+import pytest
 import torch
+from transformers import PretrainedConfig
+from vllm.config import ParallelConfig
+from vllm.config.load import LoadConfig
+from vllm.engine.arg_utils import EngineArgs
+from vllm.model_executor.models.registry import ModelRegistry
 
+from vllm_gguf_plugin import register
+from vllm_gguf_plugin.loader import GGUFModelLoader
 from vllm_gguf_plugin.weights_adapter import gigachat4
 from vllm_gguf_plugin.weights_adapter.gigachat4 import GigaChat4GGUFAdapter
 
@@ -73,3 +82,61 @@ def test_gigachat4_inverts_converter_gdn_transforms(monkeypatch):
 
     torch.testing.assert_close(loaded["model.layers.1.self_attn.A_log"], a_log)
     assert torch.equal(loaded["model.layers.1.self_attn.conv1d.weight"], conv)
+
+
+def test_dense_gguf_modules_and_experts_use_model_precision(tmp_path):
+    path = tmp_path / "tiny.gguf"
+    writer = gguf.GGUFWriter(path, "gigachat4")
+    out = torch.arange(32, dtype=torch.float16).reshape(4, 8)
+    experts = torch.stack((out, -out))
+    writer.add_tensor("blk.1.ssm_out.weight", out.numpy())
+    writer.add_tensor("blk.1.ffn_up_exps.weight", experts.numpy())
+    writer.write_header_to_file()
+    writer.write_kv_data_to_file()
+    writer.write_tensors_to_file()
+    writer.close()
+
+    config = PretrainedConfig()
+    config.model_type = "gigachat4"
+    config.full_attention_layers = [0]
+    config.num_hidden_layers = 2
+    model_config = SimpleNamespace(
+        model_weights=str(path), hf_config=config, dtype=torch.bfloat16
+    )
+    loader = GGUFModelLoader(LoadConfig(load_format="gguf"))
+    adapter, plan = loader._prepare_adapter(model_config)
+    assert "model.layers.1.self_attn.out_proj" in plan.unquantized_modules
+    weights = dict(loader._iter_weights(adapter, plan, model_config))
+    for index, expected in enumerate(experts):
+        name = f"model.layers.1.mlp.experts.{index}.up_proj.weight"
+        torch.testing.assert_close(weights[name], expected.bfloat16())
+
+
+@pytest.mark.skipif(
+    "GigaChat4ForCausalLM" not in ModelRegistry.get_supported_archs(),
+    reason="requires GigaChat4 support in vLLM",
+)
+def test_embedded_mtp_reads_target_config_and_uses_gguf_weights(tmp_path):
+    register()
+    hf_dir = tmp_path / "hf"
+    hf_dir.mkdir()
+    (hf_dir / "config.json").write_text(
+        json.dumps(
+            {"model_type": "gigachat4", "architectures": ["GigaChat4ForCausalLM"]}
+        )
+    )
+    shard = tmp_path / "model.gguf"
+    shard.touch()
+    args = EngineArgs(
+        model=str(shard),
+        tokenizer=str(hf_dir),
+        max_model_len=4096,
+        dtype="bfloat16",
+        speculative_config={"method": "mtp", "num_speculative_tokens": 1},
+    )
+    target = args.create_model_config()
+    draft = args.create_speculative_config(target, ParallelConfig()).draft_model_config
+    assert draft.architecture == "GigaChat4MTPModel"
+    assert GigaChat4GGUFAdapter.architecture(draft.hf_config) == draft.architecture
+    assert draft.model_weights == str(shard)
+    assert draft.quantization == target.quantization == "gguf"

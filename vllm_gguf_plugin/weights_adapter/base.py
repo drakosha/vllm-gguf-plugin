@@ -28,6 +28,9 @@ class BaseGGUFWeightsAdapter(ABC):
     #: model in speculative decoding) and must stay unquantized.
     extra_unquantized_modules: tuple[str, ...] = ()
 
+    # Some transforms need to distinguish GGUF tensors with the same model name.
+    transform_uses_raw_names: bool = False
+
     @classmethod
     @abstractmethod
     def matches(cls, config: PretrainedConfig) -> bool:

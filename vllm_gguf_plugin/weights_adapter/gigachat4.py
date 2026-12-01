@@ -86,6 +86,8 @@ def _projection_name(name: str, table: dict[str, str]) -> str | None:
 class GigaChat4GGUFAdapter(BaseGGUFWeightsAdapter):
     """Load packed GigaChat 4 weights and reconstruct the native MLA projection."""
 
+    transform_uses_raw_names = True
+
     def __init__(self) -> None:
         self.weight_names: dict[str, tuple[str, str | None]] = {}
         self.decoded_names: set[str] = set()
@@ -97,7 +99,7 @@ class GigaChat4GGUFAdapter(BaseGGUFWeightsAdapter):
     @classmethod
     def architecture(cls, config) -> str:
         return (
-            "GigaChat4MTP"
+            "GigaChat4MTPModel"
             if config.model_type == "gigachat4_mtp"
             else "GigaChat4ForCausalLM"
         )
@@ -157,12 +159,17 @@ class GigaChat4GGUFAdapter(BaseGGUFWeightsAdapter):
         self.weight_names = weights
         self.decoded_names = decoded
         self.extra_unquantized_modules = tuple(sorted(unquantized))
-        return {name: name for name in weights}
+        name_map = {raw: target for raw, (target, _) in weights.items()}
+        if is_draft:
+            # The first NextN block supplies the predictor's shared embedding.
+            embed = f"blk.{config.num_hidden_layers}.nextn.embed_tokens.weight"
+            if embed in name_map:
+                name_map[embed] = "model.embed_tokens.weight"
+        return name_map
 
     def transform_weights(
         self, weights: Iterable[GGUFWeight], model_config
     ) -> Iterable[GGUFWeight]:
-        del model_config
         quant_types = {}
         pending: dict[str, dict[str, torch.Tensor]] = {}
         for raw_name, value in weights:
@@ -176,7 +183,10 @@ class GigaChat4GGUFAdapter(BaseGGUFWeightsAdapter):
                     value = (-value).log()
                 elif target.endswith(".conv1d.weight"):
                     value = value.unsqueeze(1)
-                yield from split_stacked_experts(((target, value),))
+                for name, tensor in split_stacked_experts(((target, value),)):
+                    if ".experts." in name and tensor.is_floating_point():
+                        tensor = tensor.to(model_config.dtype)
+                    yield name, tensor
                 continue
             if type_entry:
                 quant_types[key] = gguf.GGMLQuantizationType(value.item())

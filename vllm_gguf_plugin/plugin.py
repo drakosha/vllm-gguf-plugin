@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
+from copy import copy
 from functools import wraps
 from pathlib import Path
 
@@ -81,20 +82,33 @@ def _patch_engine_args() -> None:
     original_create_speculative_config = EngineArgs.create_speculative_config
 
     @wraps(original_create_speculative_config)
-    def create_speculative_config(self, *args, **kwargs):
+    def create_speculative_config(self, target_model_config, target_parallel_config):
+        options = self.speculative_config or {}
         configured_model = getattr(self, "spec_model", None)
-        if self.speculative_config is not None:
-            configured_model = configured_model or self.speculative_config.get("model")
-
-        config = original_create_speculative_config(self, *args, **kwargs)
-        gguf_model = self.model_weights
-        if (
-            config is not None
-            and config.method == "mtp"
-            and configured_model is None
-            and _is_gguf_reference(gguf_model)
-        ):
-            config.draft_model_config.model_weights = gguf_model
+        method = getattr(self, "spec_method", None) or options.get("method")
+        weights = target_model_config.model_weights
+        use_embedded = (
+            configured_model is None
+            and options.get("model") is None
+            and _is_gguf_reference(weights)
+        )
+        args = self
+        if use_embedded and method == "mtp":
+            # The GGUF shards may live apart from the HF config. Resolve the
+            # embedded draft from the target config before opening its weights.
+            args = copy(self)
+            args.speculative_config = {
+                **options,
+                "model": target_model_config.hf_config_path
+                or target_model_config.model,
+                "quantization": options.get("quantization")
+                or target_model_config.quantization,
+            }
+        config = original_create_speculative_config(
+            args, target_model_config, target_parallel_config
+        )
+        if use_embedded and config is not None and config.method == "mtp":
+            config.draft_model_config.model_weights = weights
         return config
 
     EngineArgs.create_speculative_config = create_speculative_config
