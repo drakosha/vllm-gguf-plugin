@@ -193,6 +193,7 @@ class GGUFModelLoader(BaseModelLoader):
         weights = gguf_quant_weights_iterator_multi(
             list(plan.files.all_files),
             name_map,
+            use_mmap_tensor_views=adapter.use_mmap_tensor_views,
         )
         return adapter.transform_weights(weights, model_config)
 

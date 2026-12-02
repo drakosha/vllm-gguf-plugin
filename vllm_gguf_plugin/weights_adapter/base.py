@@ -30,6 +30,8 @@ class BaseGGUFWeightsAdapter(ABC):
 
     # Some transforms need to distinguish GGUF tensors with the same model name.
     transform_uses_raw_names: bool = False
+    # Adapters opting in must accept tensors backed by a private file mapping.
+    use_mmap_tensor_views: bool = False
 
     @classmethod
     @abstractmethod

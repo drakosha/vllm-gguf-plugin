@@ -87,6 +87,7 @@ class GigaChat4GGUFAdapter(BaseGGUFWeightsAdapter):
     """Load packed GigaChat 4 weights and reconstruct the native MLA projection."""
 
     transform_uses_raw_names = True
+    use_mmap_tensor_views = True
 
     def __init__(self) -> None:
         self.weight_names: dict[str, tuple[str, str | None]] = {}

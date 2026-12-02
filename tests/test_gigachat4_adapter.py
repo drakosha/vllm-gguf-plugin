@@ -111,6 +111,15 @@ def test_dense_gguf_modules_and_experts_use_model_precision(tmp_path):
         name = f"model.layers.1.mlp.experts.{index}.up_proj.weight"
         torch.testing.assert_close(weights[name], expected.bfloat16())
 
+    out_name = "model.layers.1.self_attn.out_proj.weight"
+    loaded_out = weights[out_name]
+    torch.testing.assert_close(loaded_out, out)
+    assert not loaded_out.untyped_storage().resizable()
+    # Mutating the private mapping must leave the weight file unchanged.
+    loaded_out.zero_()
+    reloaded_out = dict(loader._iter_weights(adapter, plan, model_config))[out_name]
+    torch.testing.assert_close(reloaded_out, out)
+
 
 @pytest.mark.skipif(
     "GigaChat4ForCausalLM" not in ModelRegistry.get_supported_archs(),
