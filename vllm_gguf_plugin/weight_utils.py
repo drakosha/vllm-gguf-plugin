@@ -166,6 +166,8 @@ def gguf_quant_weights_iterator(
 def gguf_quant_weights_iterator_multi(
     gguf_files: list[str],
     gguf_to_hf_name_map: dict[str, str] | None = None,
+    *,
+    use_mmap_tensor_views: bool = False,
 ) -> Generator[tuple[str, torch.Tensor], None, None]:
     """Yield ``(name, tensor)`` for all tensors in *gguf_files*.
 
@@ -177,7 +179,8 @@ def gguf_quant_weights_iterator_multi(
     _QUANT_TYPES = ("F32", "BF16", "F16")
 
     for gguf_file in gguf_files:
-        reader = gguf.GGUFReader(gguf_file)
+        # Private mappings are writable for PyTorch and leave the file intact.
+        reader = gguf.GGUFReader(gguf_file, mode="c" if use_mmap_tensor_views else "r")
         for tensor in reader.tensors:
             if gguf_to_hf_name_map is not None:
                 if tensor.name not in gguf_to_hf_name_map:
@@ -191,13 +194,17 @@ def gguf_quant_weights_iterator_multi(
                 yield name.replace("weight", "weight_type"), torch.tensor(weight_type)
 
             weight = tensor.data
-            if weight_type.name == "BF16" and weight.dtype == np.uint8:
+            packed_bf16 = weight_type.name == "BF16" and weight.dtype == np.uint8
+            if packed_bf16:
                 weight = weight.view(np.uint16)
                 if reader.byte_order == "S":
                     weight = weight.byteswap()
-                param = torch.tensor(weight).view(torch.bfloat16)
+            if use_mmap_tensor_views and weight.dtype.isnative:
+                param = torch.from_numpy(weight)
             else:
                 param = torch.tensor(weight)
+            if packed_bf16:
+                param = param.view(torch.bfloat16)
             yield name, param
 
 

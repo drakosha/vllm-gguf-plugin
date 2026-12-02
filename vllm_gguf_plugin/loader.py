@@ -187,9 +187,13 @@ class GGUFModelLoader(BaseModelLoader):
         plan: GGUFLoadPlan,
         model_config: ModelConfig,
     ):
+        name_map = plan.name_map
+        if adapter.transform_uses_raw_names:
+            name_map = {raw_name: raw_name for raw_name in name_map}
         weights = gguf_quant_weights_iterator_multi(
             list(plan.files.all_files),
-            plan.name_map,
+            name_map,
+            use_mmap_tensor_views=adapter.use_mmap_tensor_views,
         )
         return adapter.transform_weights(weights, model_config)
 

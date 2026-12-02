@@ -3,6 +3,7 @@
 import gc
 import weakref
 
+import gguf
 import torch
 import vllm.engine.arg_utils as arg_utils_module
 import vllm.model_executor.layers.linear as linear_module
@@ -16,6 +17,8 @@ from vllm.model_executor.layers.linear import (
     WEIGHT_LOADER_V2_SUPPORTED,
     MergedColumnParallelLinear,
     QKVParallelLinear,
+    ReplicatedLinear,
+    RowParallelLinear,
 )
 from vllm.model_executor.layers.quantization import get_quantization_config
 from vllm.model_executor.layers.vocab_parallel_embedding import VocabParallelEmbedding
@@ -362,6 +365,33 @@ def _load_merged_column_shard(monkeypatch, tp_rank, loaded_weight):
     layer.weight_loader_v2(layer.weight, loaded_weight, 0)
 
     return layer.weight.data_container[0]
+
+
+def test_replicated_row_parallel_weight_keeps_all_packed_columns(monkeypatch):
+    _patch_tp(monkeypatch, tp_rank=2, tp_size=4)
+    layer = RowParallelLinear(
+        1024, 8, bias=False, quant_config=OOTGGUFConfig(), disable_tp=True
+    )
+    quant_type = gguf.GGMLQuantizationType.Q4_K
+    block_size, type_size = gguf.GGML_QUANT_SIZES[quant_type]
+    weight = torch.randint(256, (8, 1024 // block_size * type_size), dtype=torch.uint8)
+    layer.weight_type.weight_loader(layer.weight_type, torch.tensor(quant_type))
+    layer.weight.weight_loader(layer.weight, weight)
+    layer.quant_method.process_weights_after_loading(layer)
+    assert torch.equal(layer.weight, weight)
+
+
+def test_replicated_linear_reload_updates_decoder_type(monkeypatch):
+    _patch_tp(monkeypatch, tp_rank=0, tp_size=1)
+    layer = ReplicatedLinear(32, 8, bias=False, quant_config=OOTGGUFConfig())
+    quant_type = gguf.GGMLQuantizationType
+    layer.weight_type.weight_loader(layer.weight_type, torch.tensor(quant_type.Q4_0))
+    layer.weight.weight_loader(layer.weight, torch.zeros(8, 18, dtype=torch.uint8))
+    layer.quant_method.process_weights_after_loading(layer)
+    layer.weight_type.weight_loader(layer.weight_type, torch.tensor(quant_type.IQ4_NL))
+    assert (
+        layer.weight_type.weight_type == layer.weight_type.item() == quant_type.IQ4_NL
+    )
 
 
 def _load_qkv_shard(monkeypatch, tp_rank, shard_id, loaded_weight):

@@ -9,6 +9,7 @@ from vllm.distributed import (
     get_tensor_model_parallel_world_size,
 )
 from vllm.model_executor.layers.fused_moe import RoutedExperts
+from vllm.model_executor.layers.linear import ReplicatedLinear, RowParallelLinear
 from vllm.model_executor.layers.vocab_parallel_embedding import VocabParallelEmbedding
 from vllm.model_executor.parameter import BasevLLMParameter
 
@@ -23,6 +24,12 @@ def _resolve_gguf_weight_loader(
     layer: torch.nn.Module,
     fallback_weight_loader=None,
 ):
+    if type(layer) is RowParallelLinear and layer.disable_tp:
+        # Sequence-parallel shared experts need the entire packed input dimension.
+        return _store_gguf_loaded_weight
+    if type(layer) is ReplicatedLinear and not hasattr(layer, "weight_loader_v2"):
+        # The legacy replicated loader expects an already allocated dense parameter.
+        return _store_gguf_loaded_weight
     return (
         layer.weight_loader_v2
         if hasattr(layer, "weight_loader_v2")
@@ -394,9 +401,8 @@ def _materialize_gguf_weight_type_parameter(
     if isinstance(raw_param, GGUFWeightTypeParameter):
         return
 
-    if fallback_weight_loader is None:
-        fallback_weight_loader = getattr(raw_param, "weight_loader", None)
-    weight_loader = _resolve_gguf_weight_loader(layer, fallback_weight_loader)
+    # Reload must update the decoder type as well as the scalar parameter.
+    weight_loader = fallback_weight_loader or raw_param.weight_loader
     assert weight_loader is not None
     num_elements = getattr(raw_param, "num_elements", 1)
     if isinstance(raw_param, UninitializedParameter):
